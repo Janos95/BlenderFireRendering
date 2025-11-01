@@ -11,7 +11,7 @@ The fire.blend file must sit next to this script and contain at least:
     if you want to see the cube mesh along with the smoke.
 
 Usage:
-  blender -b -P scripts/render_dataset_blender.py -- --run_dir dataset/run_xxx [--engine CYCLES] [--samples 32]
+  blender -b -P scripts/render_dataset_blender.py -- --run_dir dataset/run_xxx [--samples 32]
 
 The script will:
   * Load fire.blend
@@ -38,15 +38,15 @@ FLOW_BASE_MESH_NAME = "FlowCube_Base"
 MODES = {"rgb", "blender", "overlay", "diff"}
 
 
+def ensure_directory(path: Path, label: str):
+    path.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        sys.exit(f"Failed to create {label}: {path}")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(description="Render HybridFireModel dataset with fire simulation")
     parser.add_argument("--run_dir", required=True, help="Path to dataset run directory")
-    parser.add_argument(
-        "--engine",
-        default="CYCLES",
-        choices={"CYCLES", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"},
-        help="Render engine to use (default CYCLES)",
-    )
     parser.add_argument("--samples", type=int, default=64, help="Render samples (default 64)")
     args = parser.parse_args(sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else [])
     return args
@@ -62,13 +62,6 @@ def locate_base_blend() -> Path:
 
 def load_base_blend(blend_path: Path):
     bpy.ops.wm.open_mainfile(filepath=str(blend_path))
-
-
-def normalize_engine(engine_name: str) -> str:
-    engines = {item.identifier for item in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items}
-    if engine_name == "BLENDER_EEVEE" and engine_name not in engines and "BLENDER_EEVEE_NEXT" in engines:
-        return "BLENDER_EEVEE_NEXT"
-    return engine_name
 
 
 def load_intrinsics(run_dir: Path):
@@ -124,21 +117,53 @@ def parse_cube_poses(run_dir: Path):
     return poses
 
 
-def configure_scene(run_dir: Path, intrinsics, engine: str, samples: int):
-    scene = bpy.context.scene
-    engine = normalize_engine(engine)
-    scene.render.engine = engine
+def setup_compositor(scene, depth_dir: Path):
+    ensure_directory(depth_dir, "fire depth directory")
+    scene.render.use_compositing = True
+    scene.use_nodes = True
 
-    if engine == "CYCLES":
+    tree = scene.node_tree
+    tree.nodes.clear()
+
+    render_layers = tree.nodes.new(type="CompositorNodeRLayers")
+    render_layers.location = (0, 300)
+
+    composite = tree.nodes.new(type="CompositorNodeComposite")
+    composite.location = (300, 300)
+    tree.links.new(render_layers.outputs["Image"], composite.inputs["Image"])
+
+    file_output = tree.nodes.new(type="CompositorNodeOutputFile")
+    file_output.name = "FireDepthOutput"
+    file_output.label = "FireDepthOutput"
+    file_output.location = (300, 0)
+    file_output.base_path = str(depth_dir)
+    file_output.format.file_format = 'OPEN_EXR'
+    file_output.format.color_mode = 'BW'
+    file_output.format.color_depth = '32'
+    file_output.format.exr_codec = 'ZIP'
+
+    if file_output.file_slots:
+        depth_slot = file_output.file_slots[0]
+    else:
+        depth_slot = file_output.file_slots.new("Depth")
+    depth_slot.use_node_format = True
+    depth_slot.path = "frame_#####"
+
+    depth_input = file_output.inputs[0]
+    tree.links.new(render_layers.outputs["Depth"], depth_input)
+
+
+def configure_scene(run_dir: Path, intrinsics, samples: int):
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+
+    if hasattr(scene, "cycles"):
         scene.cycles.samples = samples
         prefs = bpy.context.preferences.addons.get("cycles")
         if prefs and prefs.preferences.compute_device_type != "NONE":
             scene.cycles.device = "GPU"
         else:
             scene.cycles.device = "CPU"
-    elif engine in {"BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"}:
-        if hasattr(scene, "eevee"):
-            scene.eevee.taa_render_samples = samples
 
     scene.render.resolution_x = intrinsics["image_width"]
     scene.render.resolution_y = intrinsics["image_height"]
@@ -191,6 +216,19 @@ def configure_scene(run_dir: Path, intrinsics, engine: str, samples: int):
     settings.cache_directory = str(cache_dir)
     settings.cache_type = 'MODULAR'
     settings.cache_resumable = True
+
+    scene.render.film_transparent = True
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.render.image_settings.color_depth = '8'
+    scene.render.image_settings.compression = 15
+    if hasattr(scene.view_settings, "view_transform"):
+        scene.view_settings.view_transform = "Standard"
+
+    scene.view_layers[0].use_pass_z = True
+
+    depth_dir = (run_dir / "blender_fire_depth").resolve()
+    setup_compositor(scene, depth_dir)
 
     return scene, camera, flow_cube, domain, settings
 
@@ -247,13 +285,13 @@ def main():
     if frames != sorted(cube_poses.keys()):
         sys.exit("Camera and cube pose frame sets differ")
 
-    scene, camera, flow_cube, domain, domain_settings = configure_scene(run_dir, intrinsics, args.engine, args.samples)
+    scene, camera, flow_cube, domain, domain_settings = configure_scene(run_dir, intrinsics, args.samples)
 
     clear_animation(camera)
     clear_animation(flow_cube)
 
-    frame_start = 1
-    frame_end = len(frames)
+    frame_start = 0
+    frame_end = frame_start + len(frames) - 1
     scene.frame_start = frame_start
     scene.frame_end = frame_end
 

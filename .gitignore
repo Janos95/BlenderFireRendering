@@ -3,3 +3,4 @@ build/
 dataset/
 .DS_Store
 capture_*/
+scripts/__pycache__/

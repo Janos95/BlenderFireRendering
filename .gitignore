@@ -2,3 +2,4 @@
 build/
 dataset/
 .DS_Store
+capture_*/

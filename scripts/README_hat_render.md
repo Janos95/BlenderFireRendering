@@ -13,6 +13,44 @@ blender -b -P scripts/render_hat_frame_blender.py -- \
 
 Output defaults to `capture_.../renders/frame_XXXXXX.png` (PNG, transparent by default).
 
+## Fire overlay (from `fire.blend`)
+
+If you have a Mantaflow fire+smoke setup saved as `scripts/fire.blend` (with objects named `hat` and `SmokeDomain`), you can render a transparent fire overlay sequence for a subset of frames:
+
+```bash
+blender -b -P scripts/render_capture_fire_blend.py -- \
+  --capture_dir capture_20251212_140038 \
+  --frame_start 0 \
+  --frame_count 30 \
+  --quality draft
+```
+
+Outputs:
+- Overlay RGBA PNGs: `capture_.../fire_overlay_blend/<quality>_f000000_to_000029/frame_XXXXXX.png`
+- Mantaflow cache: `capture_.../fire_cache_blend/<quality>_f000000_to_000029/`
+
+To also write the **final composite** over the original RGB frames (in Python), add `--composite 1`:
+
+```bash
+blender -b -P scripts/render_capture_fire_blend.py -- \
+  --capture_dir capture_20251212_140038 \
+  --frame_start 0 \
+  --frame_count 30 \
+  --quality draft \
+  --composite 1
+```
+
+This composites inside Blender using Python (no compositor nodes).
+
+Optional: if you prefer compositing outside Blender, `scripts/composite_fire_over_rgb.py` does the same alpha-over in system Python (requires Pillow):
+- `python3 -m pip install pillow`
+- `python3 scripts/composite_fire_over_rgb.py --capture_dir capture_... --overlay_dir capture_.../fire_overlay_blend/... --frame_start 0 --frame_count 30 --out_dir capture_.../fire_composite_py/...`
+
+Notes:
+- The `hat` object is set to **holdout** so it won’t render, but it will **occlude the volume** (so you can composite the fire over the original RGB cleanly).
+- If the bake ever produces an empty cache, re-run once; background Mantaflow baking can be flaky. The script also retries automatically (`--bake_retries`).
+- Don’t apply transforms on the domain object (especially scale). It can silently invalidate the domain and result in “empty bakes”.
+
 ## Notes
 
 - `views.txt` is treated as a world→camera view matrix; Blender’s camera gets the inverse (camera→world).

@@ -50,6 +50,7 @@ Notes:
 - The `hat` object is set to **holdout** so it won’t render, but it will **occlude the volume** (so you can composite the fire over the original RGB cleanly).
 - If the bake ever produces an empty cache, re-run once; background Mantaflow baking can be flaky. The script also retries automatically (`--bake_retries`).
 - Don’t apply transforms on the domain object (especially scale). It can silently invalidate the domain and result in “empty bakes”.
+- Gravity/buoyancy comes from `scripts/fire.blend` (configure it there if the fire rises “sideways”).
 
 ## Preview in Blender UI
 

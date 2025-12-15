@@ -6,4 +6,5 @@ capture_*/
 scripts/__pycache__/
 config/
 data/
+noise/
 scripts/fire.blend1

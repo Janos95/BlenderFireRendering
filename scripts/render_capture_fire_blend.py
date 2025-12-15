@@ -475,9 +475,6 @@ def main():
         scene.render.image_settings.color_depth = "8"
         scene.render.image_settings.compression = 15
 
-        if hasattr(scene.view_settings, "view_transform"):
-            scene.view_settings.view_transform = "Standard"
-
     # Camera
     cam_obj = ensure_capture_camera(scene)
     clear_animation(cam_obj)

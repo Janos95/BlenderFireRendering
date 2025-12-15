@@ -4,3 +4,6 @@ dataset/
 .DS_Store
 capture_*/
 scripts/__pycache__/
+config/
+data/
+scripts/fire.blend1

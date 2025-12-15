@@ -51,6 +51,25 @@ Notes:
 - If the bake ever produces an empty cache, re-run once; background Mantaflow baking can be flaky. The script also retries automatically (`--bake_retries`).
 - Don’t apply transforms on the domain object (especially scale). It can silently invalidate the domain and result in “empty bakes”.
 
+## Preview in Blender UI
+
+To inspect the animated hat + camera + sim cache interactively in Blender (viewport play/scrub), generate a configured `.blend` copy:
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/render_capture_fire_blend.py -- \
+  --capture_dir capture_20251212_140038 \
+  --frame_start 0 \
+  --frame_count 30 \
+  --quality draft \
+  --render 0 \
+  --save_blend fire_preview.blend
+```
+
+Then open `capture_.../fire_preview.blend` in Blender (not background mode) and:
+- View through the camera: Numpad `0`
+- Set viewport shading to `Rendered` (Cycles) or `Material Preview`
+- Press play / scrub the timeline
+
 ## Notes
 
 - `views.txt` is treated as a world→camera view matrix; Blender’s camera gets the inverse (camera→world).

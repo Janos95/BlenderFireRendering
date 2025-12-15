@@ -56,6 +56,17 @@ def parse_args():
         help="Output directory for composited frames (default: capture_dir/fire_composite_py/...)",
     )
     parser.add_argument("--composite_opacity", type=float, default=1.0, help="Overlay opacity multiplier (default 1.0)")
+    parser.add_argument(
+        "--render",
+        type=int,
+        default=1,
+        help="Render fire overlay frames (1/0). Useful to disable when you just want to preview in Blender UI (default 1).",
+    )
+    parser.add_argument(
+        "--save_blend",
+        default=None,
+        help="Optional path to save a configured .blend (animated hat+camera, domain fit, cache paths).",
+    )
     parser.add_argument("--cache_dir", default=None, help="Mantaflow cache directory (default: capture_dir/fire_cache_blend/...)")
     parser.add_argument(
         "--cache_type",
@@ -441,7 +452,8 @@ def main():
         f"blend={blend_path} frames={frame_start}-{frame_end} fps={FPS} "
         f"res={width}x{height} quality={args.quality} samples={samples} "
         f"output_dir={output_dir} cache_dir={cache_dir} fit_domain={bool(args.fit_domain)} "
-        f"composite={bool(args.composite)} composite_dir={composite_dir} composite_opacity={args.composite_opacity}"
+        f"render={bool(args.render)} composite={bool(args.composite)} composite_dir={composite_dir} "
+        f"composite_opacity={args.composite_opacity} save_blend={args.save_blend}"
     )
 
     bpy.ops.wm.open_mainfile(filepath=str(blend_path))
@@ -596,20 +608,32 @@ def main():
     else:
         print("Skipping bake (--skip_bake).")
 
-    print(f"Rendering overlays to {output_dir} ...")
-    render_frames(scene, output_dir, frame_start, frame_end)
+    if args.save_blend:
+        save_path = Path(args.save_blend).expanduser()
+        if not save_path.is_absolute():
+            save_path = (capture_dir / save_path).resolve()
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=str(save_path), copy=True)
+        print(f"Saved configured preview blend to {save_path}")
 
-    if bool(args.composite):
-        composite_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Compositing over RGB into {composite_dir} ...")
-        composite_over_rgb_in_blender(
-            capture_dir=capture_dir,
-            overlay_dir=output_dir,
-            composite_dir=composite_dir,
-            frame_start=frame_start,
-            frame_end=frame_end,
-            opacity=float(args.composite_opacity),
-        )
+    if bool(args.render):
+        print(f"Rendering overlays to {output_dir} ...")
+        render_frames(scene, output_dir, frame_start, frame_end)
+
+        if bool(args.composite):
+            composite_dir.mkdir(parents=True, exist_ok=True)
+            print(f"Compositing over RGB into {composite_dir} ...")
+            composite_over_rgb_in_blender(
+                capture_dir=capture_dir,
+                overlay_dir=output_dir,
+                composite_dir=composite_dir,
+                frame_start=frame_start,
+                frame_end=frame_end,
+                opacity=float(args.composite_opacity),
+            )
+    else:
+        if bool(args.composite):
+            raise RuntimeError("--composite 1 requires --render 1 (it composites the rendered overlays)")
     print("Done.")
 
 

@@ -14,8 +14,7 @@ Usage:
   blender -b -P scripts/render_capture_fire_blend.py -- \
     --capture_dir capture_20251212_140038 \
     --frame_start 0 \
-    --frame_count 30 \
-    --quality final
+    --frame_count 30
 """
 
 import argparse
@@ -42,8 +41,7 @@ def parse_args():
     parser.add_argument("--blend", default=str(DEFAULT_BLEND), help="Path to fire.blend (default: scripts/fire.blend)")
     parser.add_argument("--frame_start", type=int, default=0, help="First frame index to process (default 0)")
     parser.add_argument("--frame_count", type=int, default=30, help="How many frames to process (default 30)")
-    parser.add_argument("--quality", choices=["draft", "final"], default="final", help="Quality preset")
-    parser.add_argument("--samples", type=int, default=None, help="Cycles samples override (default: preset)")
+    parser.add_argument("--samples", type=int, default=128, help="Cycles samples (default: 128)")
     parser.add_argument(
         "--output_dir",
         default=None,
@@ -219,14 +217,12 @@ def ensure_capture_camera(scene: bpy.types.Scene) -> bpy.types.Object:
 
 def compute_swept_aabb(obj: bpy.types.Object, root_world_by_frame: dict[int, Matrix], frame_start: int, frame_end: int):
     corners = [Vector(c) for c in obj.bound_box]
-    local = obj.matrix_local.copy()
-    local.translation = Vector((0.0, 0.0, 0.0))
 
     min_v = Vector((float("inf"), float("inf"), float("inf")))
     max_v = Vector((float("-inf"), float("-inf"), float("-inf")))
 
     for frame in range(frame_start, frame_end + 1):
-        world = root_world_by_frame[frame] @ local
+        world = root_world_by_frame[frame]
         for c in corners:
             w = world @ c
             min_v.x = min(min_v.x, w.x)
@@ -423,13 +419,9 @@ def main():
         raise ValueError(f"Invalid projection matrix (P[1,1] near zero): {proj_path}")
     fov_y = 2.0 * math.atan(1.0 / p11)
 
-    preset = {
-        "draft": {"samples": 32, "resolution_max": 96},
-        "final": {"samples": 128, "resolution_max": 160},
-    }[args.quality]
-    samples = int(args.samples) if args.samples is not None else int(preset["samples"])
+    samples = int(args.samples)
 
-    run_name = f"{args.quality}_f{frame_start:06d}_to_{frame_end:06d}"
+    run_name = f"f{frame_start:06d}_to_{frame_end:06d}"
     output_dir = (
         Path(args.output_dir).resolve()
         if args.output_dir
@@ -451,7 +443,7 @@ def main():
     print(
         "settings "
         f"blend={blend_path} frames={frame_start}-{frame_end} fps={FPS} "
-        f"res={width}x{height} quality={args.quality} samples={samples} "
+        f"res={width}x{height} samples={samples} "
         f"output_dir={output_dir} cache_dir={cache_dir} fit_domain={bool(args.fit_domain)} "
         f"render={bool(args.render)} composite={bool(args.composite)} composite_dir={composite_dir} "
         f"composite_opacity={args.composite_opacity} save_blend={args.save_blend}"
@@ -460,10 +452,10 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=str(blend_path))
     scene = bpy.context.scene
 
-    scene.render.fps = FPS
-    scene.render.resolution_x = width
-    scene.render.resolution_y = height
-    scene.render.resolution_percentage = 100
+    #scene.render.fps = FPS
+    #scene.render.resolution_x = width
+    #scene.render.resolution_y = height
+    #scene.render.resolution_percentage = 100
     if do_render:
         # Render output settings.
         scene.render.engine = "CYCLES"
@@ -490,57 +482,15 @@ def main():
     hat_obj.is_holdout = True
     hat_obj.hide_render = False
 
-    root = bpy.data.objects.get("HatRoot")
-    if root is None:
-        root = bpy.data.objects.new("HatRoot", None)
-        root.empty_display_type = "PLAIN_AXES"
-        scene.collection.objects.link(root)
-
-    # Parent while preserving current world transform.
-    hat_obj.parent = root
-    hat_obj.matrix_parent_inverse = root.matrix_world.inverted()
-
-    hat_correction = hat_obj.matrix_local.copy()
-    hat_correction.translation = Vector((0.0, 0.0, 0.0))
-
-    clear_animation(root)
-
-    # Collider (separate object: Blender allows only one FLUID modifier per object).
-    collider = bpy.data.objects.get("hat_collider")
-    if collider is None:
-        collider = hat_obj.copy()
-        collider.data = hat_obj.data
-        collider.name = "hat_collider"
-        scene.collection.objects.link(collider)
-    collider.parent = root
-    collider.matrix_parent_inverse = hat_obj.matrix_parent_inverse.copy()
-    collider.matrix_local = hat_obj.matrix_local.copy()
-    collider.hide_render = True
-    collider.display_type = "WIRE"
-    clear_animation(collider)
-
-    if not any(m.type == "FLUID" and m.fluid_type == "EFFECTOR" for m in collider.modifiers):
-        for m in list(collider.modifiers):
-            if m.type == "FLUID":
-                collider.modifiers.remove(m)
-        eff = collider.modifiers.new(name="Fluid", type="FLUID")
-        eff.fluid_type = "EFFECTOR"
-        es = eff.effector_settings
-        es.effector_type = "COLLISION"
-        es.use_effector = True
-        es.subframes = 2
-
     # Animate camera + root from capture matrices.
-    root_world_by_frame: dict[int, Matrix] = {}
+    hat_world_by_frame: dict[int, Matrix] = {}
     for frame in range(frame_start, frame_end + 1):
         view = view_by_frame[frame]
         cam_world = view.inverted()
         part_world = part_by_frame[frame]
-        root_world = part_world @ hat_correction.inverted()
-
-        root_world_by_frame[frame] = root_world
+        hat_world_by_frame[frame] = part_world
         apply_matrix_keyframes(cam_obj, cam_world, frame)
-        apply_matrix_keyframes(root, root_world, frame)
+        apply_matrix_keyframes(hat_obj, part_world, frame)
 
     scene.frame_start = frame_start
     scene.frame_end = frame_end
@@ -551,8 +501,7 @@ def main():
     domain_settings.cache_directory = str(cache_dir)
     domain_settings.cache_frame_start = frame_start
     domain_settings.cache_frame_end = frame_end
-    domain_settings.resolution_max = int(preset["resolution_max"])
-    domain_settings.cache_resumable = False
+    #domain_settings.cache_resumable = False
 
     if args.cache_type == "auto":
         cache_types = ["MODULAR", "ALL"]
@@ -560,16 +509,16 @@ def main():
         cache_types = [args.cache_type]
 
     # Apply cache type after selecting cache_types.
-    domain_settings.cache_type = cache_types[0]
-    print(
-        "domain_cache "
-        f"directory={bpy.path.abspath(domain_settings.cache_directory)} "
-        f"cache_type={domain_settings.cache_type} cache_resumable={domain_settings.cache_resumable}"
-    )
+    #domain_settings.cache_type = cache_types[0]
+    #print(
+    #    "domain_cache "
+    #    f"directory={bpy.path.abspath(domain_settings.cache_directory)} "
+    #    f"cache_type={domain_settings.cache_type} cache_resumable={domain_settings.cache_resumable}"
+    #)
 
     # Ensure the domain is large enough for the hat motion.
     if bool(args.fit_domain):
-        min_v, max_v = compute_swept_aabb(hat_obj, root_world_by_frame, frame_start, frame_end)
+        min_v, max_v = compute_swept_aabb(hat_obj, hat_world_by_frame, frame_start, frame_end)
         size = max_v - min_v
         max_dim = max(size.x, size.y, size.z)
         pad = 0.75 * max_dim
@@ -592,6 +541,14 @@ def main():
         domain_obj.dimensions = domain_size
         # Important: do NOT apply transforms on the domain object.
         # Applying scale can invalidate the domain and result in empty bakes.
+
+        # Set resolution_max to match effective cell size of 10^3 grid at res 128
+        # Cell size = 10/128 = 0.078125; resolution = max_dim / 0.078125 = max_dim * 12.8
+        max_domain_dim = max(domain_size.x, domain_size.y, domain_size.z)
+        target_cell_size = 10.0 / 128.0  # same as 10^3 grid at res 128
+        resolution_max = int(round(max_domain_dim / target_cell_size))
+        domain_settings.resolution_max = resolution_max
+        print(f"domain_resolution: {resolution_max} (cell_size={target_cell_size:.6f})")
 
     if not args.skip_bake:
         print(f"Baking sim cache into {cache_dir} ...")

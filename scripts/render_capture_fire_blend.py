@@ -384,6 +384,7 @@ def main():
     args = parse_args()
     if args.frame_count <= 0:
         raise ValueError("--frame_count must be > 0")
+    do_render = bool(args.render)
 
     capture_dir = Path(args.capture_dir).resolve()
     blend_path = Path(args.blend).resolve()
@@ -459,22 +460,23 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=str(blend_path))
     scene = bpy.context.scene
 
-    # Render output settings.
-    scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = samples
     scene.render.fps = FPS
     scene.render.resolution_x = width
     scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
-    scene.render.film_transparent = True
-    scene.render.image_settings.file_format = "PNG"
-    scene.render.image_settings.color_mode = "RGBA"
-    scene.render.image_settings.color_depth = "8"
-    scene.render.image_settings.compression = 15
+    if do_render:
+        # Render output settings.
+        scene.render.engine = "CYCLES"
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = samples
+        scene.render.film_transparent = True
+        scene.render.image_settings.file_format = "PNG"
+        scene.render.image_settings.color_mode = "RGBA"
+        scene.render.image_settings.color_depth = "8"
+        scene.render.image_settings.compression = 15
 
-    if hasattr(scene.view_settings, "view_transform"):
-        scene.view_settings.view_transform = "Standard"
+        if hasattr(scene.view_settings, "view_transform"):
+            scene.view_settings.view_transform = "Standard"
 
     # Camera
     cam_obj = ensure_capture_camera(scene)
@@ -540,7 +542,6 @@ def main():
         root_world = part_world @ hat_correction.inverted()
 
         root_world_by_frame[frame] = root_world
-        scene.frame_set(frame)
         apply_matrix_keyframes(cam_obj, cam_world, frame)
         apply_matrix_keyframes(root, root_world, frame)
 
@@ -616,7 +617,7 @@ def main():
         bpy.ops.wm.save_as_mainfile(filepath=str(save_path), copy=True)
         print(f"Saved configured preview blend to {save_path}")
 
-    if bool(args.render):
+    if do_render:
         print(f"Rendering overlays to {output_dir} ...")
         render_frames(scene, output_dir, frame_start, frame_end)
 

@@ -62,6 +62,7 @@ To inspect the animated hat + camera + sim cache interactively in Blender (viewp
   --frame_count 30 \
   --quality draft \
   --render 0 \
+  --skip_bake \
   --save_blend fire_preview.blend
 ```
 

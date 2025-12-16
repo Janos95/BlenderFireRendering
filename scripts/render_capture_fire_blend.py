@@ -470,7 +470,7 @@ def main():
 
     # Add fixed padding: ±0.25 for X and Z, +8 for Y (headroom)
     min_v -= Vector((0.25, 0.0, 0.25))
-    max_v += Vector((0.25, 8.0, 0.25))
+    max_v += Vector((0.25, 12.0, 0.25))
 
     domain_center = (min_v + max_v) * 0.5
     domain_size = max_v - min_v

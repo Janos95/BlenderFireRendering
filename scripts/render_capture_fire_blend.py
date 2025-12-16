@@ -42,6 +42,7 @@ def parse_args():
     parser.add_argument("--frame_start", type=int, default=0, help="First frame index to process (default 0)")
     parser.add_argument("--frame_count", type=int, default=None, help="How many frames to process (default: all available)")
     parser.add_argument("--samples", type=int, default=128, help="Cycles samples (default: 128)")
+    parser.add_argument("--render_resolution", type=int, default=None, help="Render resolution (square, e.g. 512). Default: match RGB frame size")
     parser.add_argument(
         "--output_dir",
         default=None,
@@ -397,8 +398,12 @@ def main():
     #scene.render.fps = FPS
 
 
-    scene.render.resolution_x = width
-    scene.render.resolution_y = height
+    if args.render_resolution is not None:
+        scene.render.resolution_x = args.render_resolution
+        scene.render.resolution_y = args.render_resolution
+    else:
+        scene.render.resolution_x = width
+        scene.render.resolution_y = height
     scene.render.resolution_percentage = 100
     if do_render:
         # Render output settings.
@@ -445,7 +450,7 @@ def main():
     domain_settings.cache_directory = str(cache_dir)
     domain_settings.cache_frame_start = frame_start
     domain_settings.cache_frame_end = frame_end
-    #domain_settings.cache_resumable = False
+    domain_settings.cache_resumable = False
 
     if args.cache_type == "auto":
         cache_types = ["MODULAR", "ALL"]
@@ -453,19 +458,19 @@ def main():
         cache_types = [args.cache_type]
 
     # Apply cache type after selecting cache_types.
-    #domain_settings.cache_type = cache_types[0]
-    #print(
-    #    "domain_cache "
-    #    f"directory={bpy.path.abspath(domain_settings.cache_directory)} "
-    #    f"cache_type={domain_settings.cache_type} cache_resumable={domain_settings.cache_resumable}"
-    #)
+    domain_settings.cache_type = cache_types[0]
+    print(
+        "domain_cache "
+        f"directory={bpy.path.abspath(domain_settings.cache_directory)} "
+        f"cache_type={domain_settings.cache_type} cache_resumable={domain_settings.cache_resumable}"
+    )
 
     # Fit the domain to the hat motion.
     min_v, max_v = compute_swept_aabb(hat_obj, hat_world_by_frame, frame_start, frame_end)
 
-    # Add fixed padding: ±0.25 for X and Z, +2 for Y (headroom)
+    # Add fixed padding: ±0.25 for X and Z, +8 for Y (headroom)
     min_v -= Vector((0.25, 0.0, 0.25))
-    max_v += Vector((0.25, 4.0, 0.25))
+    max_v += Vector((0.25, 8.0, 0.25))
 
     domain_center = (min_v + max_v) * 0.5
     domain_size = max_v - min_v

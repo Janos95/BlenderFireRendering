@@ -40,20 +40,13 @@ def parse_args():
     parser.add_argument("--capture_dir", required=True, help="Capture directory (contains rgb/, views.txt, etc.)")
     parser.add_argument("--blend", default=str(DEFAULT_BLEND), help="Path to fire.blend (default: scripts/fire.blend)")
     parser.add_argument("--frame_start", type=int, default=0, help="First frame index to process (default 0)")
-    parser.add_argument("--frame_count", type=int, default=30, help="How many frames to process (default 30)")
+    parser.add_argument("--frame_count", type=int, default=None, help="How many frames to process (default: all available)")
     parser.add_argument("--samples", type=int, default=128, help="Cycles samples (default: 128)")
     parser.add_argument(
         "--output_dir",
         default=None,
         help="Output directory for fire overlays (default: capture_dir/fire_overlay_blend/...)",
     )
-    parser.add_argument("--composite", type=int, default=0, help="After rendering overlays, composite over RGB in Python (1/0)")
-    parser.add_argument(
-        "--composite_dir",
-        default=None,
-        help="Output directory for composited frames (default: capture_dir/fire_composite_py/...)",
-    )
-    parser.add_argument("--composite_opacity", type=float, default=1.0, help="Overlay opacity multiplier (default 1.0)")
     parser.add_argument(
         "--render",
         type=int,
@@ -72,7 +65,6 @@ def parse_args():
         default="auto",
         help="Mantaflow cache type (default: auto -> try MODULAR then ALL)",
     )
-    parser.add_argument("--fit_domain", type=int, default=1, help="Auto-fit SmokeDomain to hat motion (1/0)")
     parser.add_argument("--bake_retries", type=int, default=2, help="Bake retries on empty-cache failure (default 2)")
     parser.add_argument("--clean_cache", type=int, default=1, help="Delete cache_dir contents before baking (1/0)")
     parser.add_argument("--skip_bake", action="store_true", help="Skip baking and only render (assumes cache exists)")
@@ -320,65 +312,9 @@ def render_frames(scene: bpy.types.Scene, output_dir: Path, frame_start: int, fr
         print(f"Rendered {frame_name(frame)}")
 
 
-def composite_over_rgb_in_blender(
-    *,
-    capture_dir: Path,
-    overlay_dir: Path,
-    composite_dir: Path,
-    frame_start: int,
-    frame_end: int,
-    opacity: float,
-):
-    try:
-        import numpy as np
-    except ModuleNotFoundError as exc:
-        raise RuntimeError("Blender Python is missing numpy; cannot composite") from exc
-
-    composite_dir.mkdir(parents=True, exist_ok=True)
-    opacity = float(opacity)
-
-    for frame in range(frame_start, frame_end + 1):
-        rgb_path = capture_dir / "rgb" / frame_png_name(frame)
-        overlay_path = overlay_dir / frame_png_name(frame)
-        out_path = composite_dir / frame_png_name(frame)
-
-        if not rgb_path.exists():
-            raise FileNotFoundError(f"Missing RGB frame: {rgb_path}")
-        if not overlay_path.exists():
-            raise FileNotFoundError(f"Missing overlay frame: {overlay_path}")
-
-        rgb_img = bpy.data.images.load(filepath=str(rgb_path), check_existing=False)
-        overlay_img = bpy.data.images.load(filepath=str(overlay_path), check_existing=False)
-
-        width, height = rgb_img.size
-        if tuple(overlay_img.size) != (width, height):
-            bpy.data.images.remove(rgb_img)
-            bpy.data.images.remove(overlay_img)
-            raise RuntimeError(f"Size mismatch at {frame_name(frame)}: rgb={tuple(rgb_img.size)} overlay={tuple(overlay_img.size)}")
-
-        rgb = np.array(rgb_img.pixels[:], dtype=np.float32).reshape((height, width, 4))
-        fg = np.array(overlay_img.pixels[:], dtype=np.float32).reshape((height, width, 4))
-
-        a = np.clip(fg[:, :, 3:4] * opacity, 0.0, 1.0)
-        out_rgb = fg[:, :, 0:3] * a + rgb[:, :, 0:3] * (1.0 - a)
-        out_a = np.ones((height, width, 1), dtype=np.float32)
-        out = np.concatenate((out_rgb, out_a), axis=2)
-
-        out_img = bpy.data.images.new(name=f"Composite_{frame_name(frame)}", width=width, height=height, alpha=True)
-        out_img.filepath_raw = str(out_path)
-        out_img.file_format = "PNG"
-        out_img.pixels = out.reshape((-1,))
-        out_img.save()
-
-        bpy.data.images.remove(rgb_img)
-        bpy.data.images.remove(overlay_img)
-        bpy.data.images.remove(out_img)
-        print(f"Composited {frame_name(frame)}")
-
-
 def main():
     args = parse_args()
-    if args.frame_count <= 0:
+    if args.frame_count is not None and args.frame_count <= 0:
         raise ValueError("--frame_count must be > 0")
     do_render = bool(args.render)
 
@@ -397,16 +333,27 @@ def main():
     if not cframes_path.exists():
         raise FileNotFoundError(f"Missing part_cframes.txt: {cframes_path}")
 
+    view_by_frame = parse_frame_matrices_txt(views_path)
+    part_by_frame = parse_frame_matrices_txt(cframes_path)
+    proj = parse_single_matrix_txt(proj_path)
+
+    # Determine frame range
     frame_start = int(args.frame_start)
-    frame_end = frame_start + int(args.frame_count) - 1
+    if args.frame_count is None:
+        # Auto-detect: use all available frames from frame_start onwards
+        available_frames = sorted(set(view_by_frame.keys()) & set(part_by_frame.keys()))
+        frames_from_start = [f for f in available_frames if f >= frame_start]
+        if not frames_from_start:
+            raise ValueError(f"No frames found >= {frame_start} in views.txt/part_cframes.txt")
+        frame_end = max(frames_from_start)
+        print(f"Auto-detected frame range: {frame_start} to {frame_end} ({frame_end - frame_start + 1} frames)")
+    else:
+        frame_end = frame_start + int(args.frame_count) - 1
+
     rgb_path = capture_dir / "rgb" / f"{frame_name(frame_start)}.png"
     if not rgb_path.exists():
         raise FileNotFoundError(f"Missing RGB frame: {rgb_path}")
     width, height = read_png_size(rgb_path)
-
-    view_by_frame = parse_frame_matrices_txt(views_path)
-    part_by_frame = parse_frame_matrices_txt(cframes_path)
-    proj = parse_single_matrix_txt(proj_path)
 
     for f in range(frame_start, frame_end + 1):
         if f not in view_by_frame:
@@ -427,11 +374,6 @@ def main():
         if args.output_dir
         else (capture_dir / "fire_overlay_blend" / run_name)
     )
-    composite_dir = (
-        Path(args.composite_dir).resolve()
-        if args.composite_dir
-        else (capture_dir / "fire_composite_py" / run_name)
-    )
     cache_dir = (
         Path(args.cache_dir).resolve()
         if args.cache_dir
@@ -444,22 +386,24 @@ def main():
         "settings "
         f"blend={blend_path} frames={frame_start}-{frame_end} fps={FPS} "
         f"res={width}x{height} samples={samples} "
-        f"output_dir={output_dir} cache_dir={cache_dir} fit_domain={bool(args.fit_domain)} "
-        f"render={bool(args.render)} composite={bool(args.composite)} composite_dir={composite_dir} "
-        f"composite_opacity={args.composite_opacity} save_blend={args.save_blend}"
+        f"output_dir={output_dir} cache_dir={cache_dir} "
+        f"render={bool(args.render)} save_blend={args.save_blend}"
     )
 
     bpy.ops.wm.open_mainfile(filepath=str(blend_path))
     scene = bpy.context.scene
 
+    # this seems to change bouyancy quiet a lot, so lets ignore it for now
     #scene.render.fps = FPS
-    #scene.render.resolution_x = width
-    #scene.render.resolution_y = height
-    #scene.render.resolution_percentage = 100
+
+
+    scene.render.resolution_x = width
+    scene.render.resolution_y = height
+    scene.render.resolution_percentage = 100
     if do_render:
         # Render output settings.
         scene.render.engine = "CYCLES"
-        scene.cycles.device = "CPU"
+        #scene.cycles.device = "CPU"
         scene.cycles.samples = samples
         scene.render.film_transparent = True
         scene.render.image_settings.file_format = "PNG"
@@ -516,39 +460,36 @@ def main():
     #    f"cache_type={domain_settings.cache_type} cache_resumable={domain_settings.cache_resumable}"
     #)
 
-    # Ensure the domain is large enough for the hat motion.
-    if bool(args.fit_domain):
-        min_v, max_v = compute_swept_aabb(hat_obj, hat_world_by_frame, frame_start, frame_end)
-        size = max_v - min_v
-        max_dim = max(size.x, size.y, size.z)
-        pad = 0.75 * max_dim
-        headroom = 1.5 * max_dim
+    # Fit the domain to the hat motion.
+    min_v, max_v = compute_swept_aabb(hat_obj, hat_world_by_frame, frame_start, frame_end)
 
-        min_v -= Vector((pad, pad, pad))
-        max_v += Vector((pad, pad, pad))
-        max_v.y += headroom  # capture appears Y-up; add smoke headroom.
+    # Add fixed padding: ±0.25 for X and Z, +2 for Y (headroom)
+    min_v -= Vector((0.25, 0.0, 0.25))
+    max_v += Vector((0.25, 4.0, 0.25))
 
-        domain_center = (min_v + max_v) * 0.5
-        domain_size = max_v - min_v
-        print(
-            "domain_fit "
-            f"center={tuple(round(v,4) for v in domain_center)} size={tuple(round(v,4) for v in domain_size)}"
-        )
+    domain_center = (min_v + max_v) * 0.5
+    domain_size = max_v - min_v
+    print(
+        "domain_fit "
+        f"center={tuple(round(v,4) for v in domain_center)} size={tuple(round(v,4) for v in domain_size)}"
+    )
 
-        select_active(domain_obj)
-        domain_obj.location = domain_center
-        domain_obj.rotation_euler = (0.0, 0.0, 0.0)
-        domain_obj.dimensions = domain_size
-        # Important: do NOT apply transforms on the domain object.
-        # Applying scale can invalidate the domain and result in empty bakes.
+    select_active(domain_obj)
+    domain_obj.location = domain_center
+    domain_obj.rotation_euler = (0.0, 0.0, 0.0)
+    domain_obj.scale = (1.0, 1.0, 1.0)
+    bpy.context.view_layer.update()
+    domain_obj.dimensions = domain_size
+    # Important: do NOT apply transforms on the domain object.
+    # Applying scale can invalidate the domain and result in empty bakes.
 
-        # Set resolution_max to match effective cell size of 10^3 grid at res 128
-        # Cell size = 10/128 = 0.078125; resolution = max_dim / 0.078125 = max_dim * 12.8
-        max_domain_dim = max(domain_size.x, domain_size.y, domain_size.z)
-        target_cell_size = 10.0 / 128.0  # same as 10^3 grid at res 128
-        resolution_max = int(round(max_domain_dim / target_cell_size))
-        domain_settings.resolution_max = resolution_max
-        print(f"domain_resolution: {resolution_max} (cell_size={target_cell_size:.6f})")
+    # Set resolution_max to match effective cell size of 5^3 grid at res 128
+    # Cell size = 5/128 = 0.0390625; resolution = max_dim / cell_size
+    max_domain_dim = max(domain_size.x, domain_size.y, domain_size.z)
+    target_cell_size = 5.0 / 128.0  # same as 5^3 grid at res 128
+    resolution_max = int(round(max_domain_dim / target_cell_size))
+    domain_settings.resolution_max = resolution_max
+    print(f"domain_resolution: {resolution_max} (cell_size={target_cell_size:.6f})")
 
     if not args.skip_bake:
         print(f"Baking sim cache into {cache_dir} ...")
@@ -575,20 +516,6 @@ def main():
         print(f"Rendering overlays to {output_dir} ...")
         render_frames(scene, output_dir, frame_start, frame_end)
 
-        if bool(args.composite):
-            composite_dir.mkdir(parents=True, exist_ok=True)
-            print(f"Compositing over RGB into {composite_dir} ...")
-            composite_over_rgb_in_blender(
-                capture_dir=capture_dir,
-                overlay_dir=output_dir,
-                composite_dir=composite_dir,
-                frame_start=frame_start,
-                frame_end=frame_end,
-                opacity=float(args.composite_opacity),
-            )
-    else:
-        if bool(args.composite):
-            raise RuntimeError("--composite 1 requires --render 1 (it composites the rendered overlays)")
     print("Done.")
 
 
